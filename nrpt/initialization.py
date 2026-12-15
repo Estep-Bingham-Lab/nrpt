@@ -130,14 +130,6 @@ def validate_initial_replica_states(replica_states):
             f"{replica_states}"
         )
 
-    # handle the case where the log likelihood term is int32(0), which occurs
-    # when a numpyro model has no `obs` sample statements
-    if not jnp.issubdtype(replica_states.log_lik.dtype, jnp.floating):
-        warnings.warn(
-            "The model may not have a likelihood component so running Parallel " \
-            "Tempering may be pointless (there is nothing to temper)."
-        )
-
     return replica_states
 
 
@@ -349,7 +341,7 @@ def PT(
     """
     assert validate_init_params(n_replicas, init_params), (
         "All leaves in `init_params` must have leading dimension equal to "
-        f"`n_replicas`={n_replicas}"
+        f"`n_replicas` ({n_replicas})"
     )
     model_kwargs = {} if model_kwargs is None else model_kwargs
     swap_group_actions = init_swap_group_actions(n_replicas)

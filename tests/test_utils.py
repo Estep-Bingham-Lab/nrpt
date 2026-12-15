@@ -7,7 +7,7 @@ from automcmc import autohmc, selectors
 
 from nrpt import initialization, sampling, toy_examples, utils
 
-class TestInterpolation(unittest.TestCase):
+class TestUtils(unittest.TestCase):
 
     def test_replica_extraction_and_update(self):
         model, model_args, model_kwargs = toy_examples.toy_conjugate_normal()

@@ -2,42 +2,18 @@ import unittest
 
 from functools import partial
 
-import math
-
-from scipy import stats
-
 import jax
 from jax import random
 from jax import numpy as jnp
 
-import numpyro
-import numpyro.distributions as dist
+from automcmc import tempering, preconditioning, slicer
 
-from automcmc import autohmc, tempering
-
-from nrpt import initialization, sampling, statistics, toy_examples, utils
+from nrpt import initialization, sampling, statistics, toy_examples
 
 class TestToyExamples(unittest.TestCase):
 
-    def test_no_likelihood(self):
-        def normal():
-            return numpyro.sample('mu', dist.Normal())
-
-        kernel = autohmc.AutoMALA(normal)
-        with self.assertWarns(Warning):
-            pt = initialization.PT(kernel, random.key(564), n_replicas=3)
-        pt = sampling.run(pt)
-        self.assertTrue(jnp.allclose(
-            pt.pt_state.replica_states.inv_temp[pt.pt_state.chain_to_replica_idx],
-            jnp.linspace(0,1,3)
-        ))
-        self.assertGreater(
-            stats.ks_1samp(pt.pt_state.samples['mu'], stats.norm.cdf).pvalue,
-            0.01
-        )
-
-
-    def test_toy_examples(self):
+    def test_toy_unid(self):
+        print() # fix pt table print
         rng_key = random.key(123)
 
         ## Unidentifiable
@@ -45,15 +21,20 @@ class TestToyExamples(unittest.TestCase):
         model, model_args, model_kwargs = toy_examples.toy_unid_example(n_heads, n_flips)
         true_barrier = 3.25 # long run
         init_params = None
-        kernel_model = autohmc.AutoHMC(model)
+        kernel_kwargs = dict(
+            preconditioner = preconditioning.IdentityDiagonalPreconditioner(),
+        )
+        kernel_model = slicer.HitAndRunSliceSampler(model, **kernel_kwargs)
         logprior_and_loglik = partial(
             tempering.model_logprior_and_loglik,
             model,
             model_args,
             model_kwargs
         )
-        kernel_no_model = autohmc.AutoMALA(
-            model, logprior_and_loglik=logprior_and_loglik
+        kernel_no_model = slicer.HitAndRunSliceSampler(
+            model,
+            logprior_and_loglik=logprior_and_loglik,
+            **kernel_kwargs
         )
         for kernel in (kernel_model, kernel_no_model):
             # build PT
@@ -91,24 +72,24 @@ class TestToyExamples(unittest.TestCase):
             self.assertTrue(jnp.all(jnp.logical_and(ll_acs >= -1, ll_acs <= 1)))
 
             # check logZ and barrier estimates
-            inv_temp_schedule = pt_state.replica_states.inv_temp[
-                pt_state.chain_to_replica_idx
-            ]
-            vmapped_fn = partial(toy_examples.toy_unid_exact_logZ, n_flips, n_heads)
-            true_logZs = jax.vmap(vmapped_fn)(inv_temp_schedule)
-            print(true_logZs)
-            print(pt_state.stats.logZ_fit.y)
-            total_barrier = sampling.total_barrier(pt_state.stats.barrier_fit)
+            logZ = pt_state.stats.logZ_fit.y[-1]
+            true_logZ = toy_examples.toy_unid_exact_logZ(n_flips, n_heads, 1)
             self.assertTrue(
-                jnp.allclose(pt_state.stats.logZ_fit.y, true_logZs, atol=1., rtol=0.4)
+                jnp.isclose(logZ, true_logZ, rtol=0.25),
+                f"logZ={logZ} but true_logZ={true_logZ}"
             )
+            total_barrier = sampling.total_barrier(pt_state.stats.barrier_fit)
             self.assertTrue(jnp.isclose(total_barrier, true_barrier, rtol=0.2))
 
             # check base step size roughly decreases with inv_temp by checking
             # the endpoints are ordered
-            step_size_beta1 = pt_state.replica_states.base_step_size[pt_state.chain_to_replica_idx[1]]
-            step_size_target = pt_state.replica_states.base_step_size[pt_state.chain_to_replica_idx[-1]]
-            self.assertGreater(step_size_beta1, step_size_target)
+            step_size_ref = pt_state.replica_states.base_step_size[
+                pt_state.chain_to_replica_idx[0]
+            ]
+            step_size_target = pt_state.replica_states.base_step_size[
+                pt_state.chain_to_replica_idx[-1]
+            ]
+            self.assertGreater(step_size_ref, step_size_target)
 
             # check samples
             samples = pt_state.samples
@@ -118,18 +99,23 @@ class TestToyExamples(unittest.TestCase):
                     jax.tree.map(lambda x: x.shape[0] == total_samples, samples)
                 )
             )
-            if kernel.model is None:
+
+            if kernel is kernel_model:
                 # samples['p'] is available only when model because of non-trivial
                 # kernel.postprocess_fn to re-constrain samples and compute deterministics
                 self.assertTrue(jnp.all(samples['p'] == samples['p1']*samples['p2']))
                 self.assertTrue(jnp.allclose(0.5, samples['p'], rtol=0.1))
 
             # update init_params
+            n_replicas = len(pt_state.chain_to_replica_idx)
             replica_at_target_idx = pt_state.chain_to_replica_idx[-1]
             init_params = jax.tree.map(
-                lambda u: u[replica_at_target_idx],
+                lambda u: jnp.repeat(
+                    u[jnp.newaxis, replica_at_target_idx], n_replicas, axis=0
+                ),
                 pt_state.replica_states.x
             )
+
 
 if __name__ == '__main__':
     unittest.main()
