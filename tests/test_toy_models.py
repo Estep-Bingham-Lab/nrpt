@@ -17,8 +17,6 @@ from automcmc import autohmc, tempering
 
 from nrpt import initialization, sampling, statistics, toy_examples, utils
 
-from tests import utils as testutils
-
 class TestToyExamples(unittest.TestCase):
 
     def test_no_likelihood(self):
@@ -34,7 +32,7 @@ class TestToyExamples(unittest.TestCase):
             jnp.linspace(0,1,3)
         ))
         self.assertGreater(
-            stats.ks_1samp(pt.pt_state.samples['mu'], stats.norm.cdf).pvalue, 
+            stats.ks_1samp(pt.pt_state.samples['mu'], stats.norm.cdf).pvalue,
             0.01
         )
 
@@ -49,9 +47,9 @@ class TestToyExamples(unittest.TestCase):
         init_params = None
         kernel_model = autohmc.AutoHMC(model)
         logprior_and_loglik = partial(
-            tempering.model_logprior_and_loglik, 
-            model, 
-            model_args, 
+            tempering.model_logprior_and_loglik,
+            model,
+            model_args,
             model_kwargs
         )
         kernel_no_model = autohmc.AutoMALA(
@@ -60,7 +58,7 @@ class TestToyExamples(unittest.TestCase):
         for kernel in (kernel_model, kernel_no_model):
             # build PT
             pt_sampler = initialization.PT(
-                kernel, 
+                kernel,
                 rng_key,
                 n_refresh=1,
                 init_params=init_params,
@@ -75,19 +73,19 @@ class TestToyExamples(unittest.TestCase):
                         jax.tree.map(
                             jnp.allclose,
                             getattr(
-                                pt_sampler.pt_state.replica_states, 
+                                pt_sampler.pt_state.replica_states,
                                 kernel.sample_field
                             ),
                             init_params
                         )
                     )
                 )
-            
+
             # run
             pt_sampler = sampling.run(pt_sampler)
             pt_state = pt_sampler.pt_state
 
-            # check loglik ac1 are in the correct range 
+            # check loglik ac1 are in the correct range
             # (only true when estimator has stabilized)
             ll_acs = statistics.loglik_autocors(pt_state)
             self.assertTrue(jnp.all(jnp.logical_and(ll_acs >= -1, ll_acs <= 1)))
@@ -135,4 +133,3 @@ class TestToyExamples(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-    
