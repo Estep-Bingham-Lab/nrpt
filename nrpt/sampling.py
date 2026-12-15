@@ -21,11 +21,9 @@ def n_scans_in_round(round_idx):
 def total_scans(n_rounds):
     return 2 ** (n_rounds+1) - 2
 
-def get_explorer_mean_acc_prob(kernel, pt_state):
-    if not isinstance(kernel, automcmc.AutoMCMC):
-        return jnp.array([1.])
+def get_explorer_mean_acc_prob(pt_state):
     # sort by chain and exclude the first (no exploration, only iid sampling)
-    replica_acc_probs = pt_state.replica_states.stats.adapt_stats.mean_acc_prob
+    replica_acc_probs = pt_state.replica_states.round_stats.mean_acc_prob
     return replica_acc_probs[pt_state.chain_to_replica_idx[1:]]
 
 def total_barrier(barrier_fit):
@@ -35,19 +33,20 @@ def logZ_at_target(logZ_fit):
     return logZ_fit.y[-1]
 
 def extract_sample(
-        kernel, 
-        model_args, 
-        model_kwargs, 
-        replica_states, 
+        kernel,
+        model_args,
+        model_kwargs,
+        replica_states,
         replica_idx,
         excluded_latent_vars,
         extra_fields = ('log_prior', 'log_lik'), # don't collect log joint as it is stale after swapping
     ):
-    # grab the state of the requested replica
-    target_replica_state = jax.tree.map(itemgetter(replica_idx), replica_states)
-
-    # extract the kernel's sample field
-    unconstrained_sample = getattr(target_replica_state, kernel.sample_field)
+    # extract the kernel's sample field corresponding to the requested index
+    replica_idx_getter = itemgetter(replica_idx)
+    unconstrained_sample = jax.tree.map(
+        replica_idx_getter,
+        getattr(replica_states, kernel.sample_field)
+    )
 
     # constrain the sample
     constrained_sample = kernel.postprocess_fn(model_args, model_kwargs)(
@@ -58,17 +57,21 @@ def extract_sample(
     for k in excluded_latent_vars:
         constrained_sample.pop(k, None)
 
-    # add extra fields and return
-    constrained_sample_with_extras = constrained_sample
+    # add extra fields if requested
     for f in extra_fields:
-        constrained_sample[f] = getattr(target_replica_state, f)
-    return constrained_sample_with_extras
+        constrained_sample[f] = jax.tree.map(
+            replica_idx_getter,
+            getattr(replica_states, f)
+        )
+
+    return constrained_sample
+
 
 def store_sample(
-        kernel, 
-        model_args, 
-        model_kwargs, 
-        excluded_latent_vars, 
+        kernel,
+        model_args,
+        model_kwargs,
+        excluded_latent_vars,
         pt_state,
         collection_idx
     ):
@@ -79,25 +82,25 @@ def store_sample(
     #     ordered=True,
     # )
     constrained_sample_with_extras = extract_sample(
-        kernel, 
-        model_args, 
-        model_kwargs, 
-        pt_state.replica_states, 
+        kernel,
+        model_args,
+        model_kwargs,
+        pt_state.replica_states,
         pt_state.chain_to_replica_idx[-1], # get the state of the replica in charge of the target chain
         excluded_latent_vars
     )
     samples = jax.tree.map(
-        lambda x,y: x.at[collection_idx-1].set(y), # NB: collection_idx is 1-based 
-        pt_state.samples, 
+        lambda x,y: x.at[collection_idx-1].set(y), # NB: collection_idx is 1-based
+        pt_state.samples,
         constrained_sample_with_extras
     )
     return pt_state._replace(samples = samples)
 
 def maybe_store_sample(
-        kernel, 
-        model_args, 
-        model_kwargs, 
-        pt_state, 
+        kernel,
+        model_args,
+        model_kwargs,
+        pt_state,
         n_rounds,
         excluded_latent_vars,
         thinning
@@ -110,14 +113,14 @@ def maybe_store_sample(
             thinning_idx == 0
         ),
         partial(
-            store_sample, 
-            kernel, 
-            model_args, 
-            model_kwargs, 
+            store_sample,
+            kernel,
+            model_args,
+            model_kwargs,
             excluded_latent_vars
         ),
         util.identity, # note: this util returns only the first argument and discards anything else
-        pt_state, 
+        pt_state,
         collection_idx
     )
 
@@ -135,8 +138,8 @@ def delta_sec_to_hhmmss(dt):
     return n_hours.astype(int), n_mins.astype(int), jnp.round(n_secs).astype(int)
 
 def print_round_summary(
-        ending_round_idx, 
-        explorer_mean_acc_prob, 
+        ending_round_idx,
+        explorer_mean_acc_prob,
         pt_state,
         round_duration,
         n_rounds
@@ -183,7 +186,7 @@ def postprocess_round(kernel, n_rounds, pt_state):
 
     # adapt explorers
     # capture acc probs before they are deleted
-    explorer_mean_acc_prob = get_explorer_mean_acc_prob(kernel, pt_state)
+    explorer_mean_acc_prob = get_explorer_mean_acc_prob(pt_state)
     pt_state = adaptation.adapt_explorers(
         kernel, pt_state, old_inv_temp_schedule
     )
@@ -195,9 +198,9 @@ def postprocess_round(kernel, n_rounds, pt_state):
 
     # print info
     print_round_summary(
-        ending_round_idx, 
-        explorer_mean_acc_prob, 
-        pt_state, 
+        ending_round_idx,
+        explorer_mean_acc_prob,
+        pt_state,
         round_duration,
         n_rounds
     )
@@ -205,11 +208,11 @@ def postprocess_round(kernel, n_rounds, pt_state):
     return pt_state
 
 def pt_scan(
-        kernel, 
-        pt_state, 
+        kernel,
+        pt_state,
         n_rounds,
-        n_refresh, 
-        model_args, 
+        n_refresh,
+        model_args,
         model_kwargs,
         swap_group_actions,
         excluded_latent_vars,
@@ -232,16 +235,16 @@ def pt_scan(
     # communication
     is_odd_scan = pt_state.stats.scan_idx % 2
     (
-        pt_state, 
-        swap_reject_probs, 
-        delta_inv_temp, 
+        pt_state,
+        swap_reject_probs,
+        delta_inv_temp,
         chain_log_liks
     ) = swaps.communication_step(
         kernel, pt_state, is_odd_scan, swap_group_actions
     )
 
-    # REMINDER: our swap mechanism forces `x` to stay in place, which means 
-    # that caches that only depend on `x` are valid after communication (e.g. 
+    # REMINDER: our swap mechanism forces `x` to stay in place, which means
+    # that caches that only depend on `x` are valid after communication (e.g.
     # `log_prior` and `log_lik`). In contrast, anything that depends on beta or
     # any aux var is best assumed to be stale (e.g. log_joint). See the comment
     # on `communication_step` for more info.
@@ -250,20 +253,20 @@ def pt_scan(
     # no-op if this is not the last round
     if pt_state.samples is not None:
         pt_state = maybe_store_sample(
-            kernel, 
-            model_args, 
-            model_kwargs, 
-            pt_state, 
+            kernel,
+            model_args,
+            model_kwargs,
+            pt_state,
             n_rounds,
             excluded_latent_vars,
             thinning
         )
-    
-    # stats update (in particular, the iterators) 
+
+    # stats update (in particular, the iterators)
     pt_state = statistics.post_scan_stats_update(
-        pt_state, 
-        swap_reject_probs, 
-        delta_inv_temp, 
+        pt_state,
+        swap_reject_probs,
+        delta_inv_temp,
         chain_log_liks,
         pre_explore_chain_log_liks
     )
@@ -283,16 +286,16 @@ def pt_scan(
 def run(pt_sampler):
     """
     Run NRPT in (implicit) round-based mode.
-    
+
     :param pt_sampler: a freshly initialized instance of :class:`PTSampler`.
     :return: the post-run updated `pt_sampler`.
     """
     (
-        kernel, 
-        pt_state, 
+        kernel,
+        pt_state,
         n_rounds,
-        n_refresh, 
-        model_args, 
+        n_refresh,
+        model_args,
         model_kwargs,
         swap_group_actions,
         excluded_latent_vars,
@@ -312,18 +315,18 @@ def run(pt_sampler):
     pt_state = lax.scan(
         lambda pt_state, _: (
             pt_scan(
-                kernel, 
-                pt_state, 
+                kernel,
+                pt_state,
                 n_rounds,
-                n_refresh, 
-                model_args, 
+                n_refresh,
+                model_args,
                 model_kwargs,
                 swap_group_actions,
                 excluded_latent_vars,
                 thinning
             ),
             None
-        ), 
+        ),
         pt_state,
         length = n_scans
     )[0]
