@@ -10,7 +10,6 @@ def is_increasing(x):
     assert jnp.ndim(x) == 1
     return jnp.all(x[1:] >= x[:-1])
 
-
 def extract_replica_state(
         replica_states: automcmc.AutoMCMCState,
         replica_idx: ArrayLike,
@@ -58,4 +57,3 @@ def update_replica_state(
         for k, v in replica_states.items()
     }
     return type(replica_states)(replica_dict)
-

@@ -295,6 +295,18 @@ def init_pt_state(
     return pt_state, thinning
 
 
+def validate_init_params(n_replicas, init_params):
+    if init_params is None:
+        return True
+
+    test_fn = lambda z: (
+        jnp.ndim(z) >= 1 and
+        z.shape[0] == n_replicas and
+        jnp.all(jnp.isfinite(z))
+    )
+    return jax.tree.all(jax.tree.map(test_fn, init_params))
+
+
 def PT(
         kernel: MCMCKernel,
         rng_key: ArrayLike,
@@ -318,7 +330,8 @@ def PT(
     :param n_refresh: Number of :func:`kernel.sample` calls to execute during
         each exploration phase.
     :param init_params: Optional initial parameters to initialize the replicas.
-        Must be given in unconstrained and unflattened form.
+        Must be given in unconstrained pytree form, with all leaves having a
+        leading dimension equal to `n_replicas`.
     :param model_args: Optional model arguments.
     :param model_kwargs: Optional model keyword arguments
     :param collect_samples: Whether to collect samples. If `int` and non-zero,
@@ -334,6 +347,10 @@ def PT(
         in terms of memory usage.
     :return: An initialized :class:`PTSampler`.
     """
+    assert validate_init_params(n_replicas, init_params), (
+        "All leaves in `init_params` must have leading dimension equal to "
+        f"`n_replicas`={n_replicas}"
+    )
     model_kwargs = {} if model_kwargs is None else model_kwargs
     swap_group_actions = init_swap_group_actions(n_replicas)
     pt_state, thinning = init_pt_state(
