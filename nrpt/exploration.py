@@ -1,13 +1,8 @@
-from functools import partial
-from operator import itemgetter
-
 import jax
 from jax import lax
 
 from numpyro.handlers import seed, trace
 from numpyro.infer import util
-
-from automcmc import automcmc
 
 from nrpt import utils
 
@@ -44,7 +39,7 @@ def sample_iid_kernel_state(
 
     # to match the behavior of the mcmc step, refresh aux vars and recompute
     # log density buffers, then return
-    return kernel.update_log_joint(kernel.refresh_aux_vars(kernel_state))
+    return kernel.update_log_densities(kernel.refresh_aux_vars(kernel_state))
 
 
 # sequentially sample multiple times, discard intermediate states
@@ -67,6 +62,8 @@ def loop_sample(kernel, n_refresh, model_args, model_kwargs, kernel_state):
     )[0]
 
 
+# Exploration step
+#
 # Note on implementation:
 # An alternative to the current approach would be to have a `cond`-based
 # dispatcher at the chain level that sends the ref to iid sampling and all

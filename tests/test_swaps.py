@@ -1,18 +1,22 @@
 import unittest
+from functools import partial
+from collections.abc import Mapping
 
+import jax
 from jax import random
 from jax import numpy as jnp
 
 from automcmc import automcmc
+from automcmc import autohmc
 
 from nrpt import initialization
 from nrpt import sampling
 from nrpt import swaps
+from nrpt import toy_examples
 from nrpt import utils
 
 # trivial kernel
 class NoneExplorer(automcmc.AutoMCMC):
-
     def sample_single_chain(self, state, *args, **kwargs):
         return state
 
@@ -53,6 +57,32 @@ def replica_chain_maps_agree(replica_to_chain_idx, chain_to_replica_idx):
 
 def chain_to_replica_map_sorts_inv_temps(inv_temps, chain_to_replica_idx):
     return utils.is_increasing(inv_temps[chain_to_replica_idx])
+
+def update_all_log_densities(kernel, replica_states):
+    in_axes = automcmc.in_axes_builder(replica_states)
+    return jax.vmap(
+        kernel.update_log_densities,
+        in_axes=(in_axes,),
+        out_axes=in_axes
+    )(replica_states)
+
+# note: fields with `None` values (like inv_temp here)
+# are dropped, so as long as both states have `None`s
+# at the same positions this returns `True`.
+def compare_mappings(s1: Mapping, s2: Mapping, **allclose_kwargs) -> bool:
+    p_allclose = partial(jnp.allclose, **allclose_kwargs)
+    s_eq = jax.tree.map(p_allclose, s1, s2)
+    if jax.tree.all(s_eq):
+        return True
+
+    for k,v in s_eq.items():
+        if (v is not None) and (not v):
+            print(f"Difference in field {k}:")
+            print(f"s1[{k}]: {s1[k]}")
+            print(f"s2[{k}]: {s2[k]}")
+
+    return False
+
 
 class TestSwaps(unittest.TestCase):
 
@@ -163,6 +193,40 @@ class TestSwaps(unittest.TestCase):
                     new_replica_to_chain_idx, new_chain_to_replica_idx
                 )
             )
+
+
+    def test_caches_remain_valid_after_scan(self):
+        model, model_args, model_kwargs = toy_examples.toy_unid_example()
+        kernel = autohmc.AutoMALA(model)
+        pt_sampler = initialization.PT(
+            kernel,
+            rng_key = random.key(1),
+            n_rounds = 2,
+            n_replicas = 3,
+            n_refresh = 1,
+            model_args=model_args,
+            model_kwargs=model_kwargs
+        )
+        pt_state = pt_sampler.pt_state
+
+        for _ in range(sampling.total_scans(pt_sampler.n_rounds)):
+            pt_state = sampling.pt_scan(
+                kernel,
+                pt_state,
+                pt_sampler.n_rounds,
+                pt_sampler.n_refresh,
+                model_args,
+                model_kwargs,
+                pt_sampler.swap_group_actions,
+                pt_sampler.excluded_latent_vars,
+                pt_sampler.thinning
+            )
+            replica_states = pt_state.replica_states
+            self.assertTrue(compare_mappings(
+                replica_states,
+                update_all_log_densities(kernel, replica_states)
+            ))
+
 
 
 if __name__ == '__main__':
