@@ -8,7 +8,7 @@ on:
   pull_request:
 
 jobs:
-  
+
   test:
     strategy:
       fail-fast: true
@@ -26,11 +26,11 @@ jobs:
       - name: Install package + other dependencies
         run: |
           pip install "automcmc @ git+https://github.com/UBC-Stat-ML/automcmc.git"
-          pip install . 
+          pip install .
           pip install coverage
       - name: Run tests
         run: |
-          python -m coverage run -m unittest
+          python -W error -m coverage run -m unittest
           python -m coverage xml
       - name: Upload coverage
         uses: codecov/codecov-action@v7

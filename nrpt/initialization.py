@@ -1,12 +1,9 @@
 from collections import namedtuple
 from collections.abc import Iterable
-from typing import Optional
 import warnings
 
 import jax
 from jax import numpy as jnp
-from jax import lax
-from jax import random
 from jax.typing import ArrayLike
 
 from numpyro.infer.mcmc import MCMCKernel
@@ -116,21 +113,9 @@ def init_swap_group_actions(n_replicas):
     ]
     return jnp.array([idx_even_group_action, idx_odd_group_action])
 
-def validate_initial_replica_states(kernel, replica_states):
-    if not hasattr(kernel, "update_log_joint"):
-        return replica_states
 
-    # compute log joint at the initial point
-    # NOTE: this is not so kosher because it uses the base precond state, which
-    # is not the proper approach (must create a proper precond state via
-    # `maybe_alter_precond_state`). However, this only happens once in the
-    # entire run, so it doesn't have any persistent effect. Moreover, it doesnt
-    # have *any* effect for the FixedDense and FixedDiagonal precs.
-    replica_states = jax.vmap(kernel.update_log_joint)(
-        replica_states, replica_states.base_precond_state
-    )
-
-    # check everything remains finite
+def validate_initial_replica_states(replica_states):
+    # check everything is finite
     valid_initial_states = jax.tree.all(
         jax.tree.map(
             lambda x: jnp.all(jnp.isfinite(x)),
@@ -141,18 +126,12 @@ def validate_initial_replica_states(kernel, replica_states):
     # abort if not
     if not valid_initial_states:
         raise RuntimeError(
-            f"Found invalid initial replica states; dumping below\n{replica_states}"
-        )
-
-    # handle the case where the log likelihood term is int32(0), which occurs
-    # when a numpyro model has no `obs` sample statements
-    if not jnp.issubdtype(replica_states.log_lik.dtype, jnp.floating):
-        warnings.warn(
-            "The model may not have a likelihood component so running Parallel " \
-            "Tempering may be pointless (there is nothing to temper)."
+            "Found invalid initial replica states; dumping below\n"
+            f"{replica_states}"
         )
 
     return replica_states
+
 
 def init_replica_states(
         kernel,
@@ -162,23 +141,21 @@ def init_replica_states(
         model_args,
         model_kwargs
     ):
-    # use the kernel initialization to get a prototypical state
-    prototype_init_state = kernel.init(
-        rng_key, 0, init_params, model_args, model_kwargs
-    )
-
-    # extend the prototypical state to all replicas
-    replica_states = jax.tree.map(
-        lambda xs: (
-            random.split(xs, n_replicas)
-            if is_prng_key(xs)
-            else lax.broadcast(xs, (n_replicas,))
-        ),
-        prototype_init_state
+    # trigger the vectorized initialization mode by passing an array of keys
+    # Note: for complying NumPyro samplers, this also informs the kernel to
+    # change its sampling function to vectorized mode. We leverage this
+    # functionality during exploration.
+    # Note: it is crucial that we pass `num_warmups=0` so that adaptation is
+    # only exclusively triggered by forcing it at the end of a PT (not an
+    # explorers!) round.
+    rng_keys = jax.random.split(rng_key, n_replicas)
+    replica_states = kernel.init(
+        rng_keys, 0, init_params, model_args, model_kwargs
     )
 
     # validate initial replica state and return if all good
-    return validate_initial_replica_states(kernel, replica_states)
+    return validate_initial_replica_states(replica_states)
+
 
 def init_schedule_log(replica_states, n_replicas):
     """
@@ -198,6 +175,7 @@ def init_schedule_log(replica_states, n_replicas):
         jnp.array([0, n_replicas]),
         jnp.array([0, 1])
     )
+
 
 def init_schedule(replica_states, n_replicas, initial_schedule):
     if isinstance(initial_schedule, ArrayLike):
@@ -219,7 +197,7 @@ def init_schedule(replica_states, n_replicas, initial_schedule):
 
     # update the replica states and return
     # note: this assume that the initial permutation is the identity
-    return replica_states._replace(inv_temp=inv_temp_schedule)
+    return replica_states.replace(inv_temp=inv_temp_schedule)
 
 
 def init_samples_container(
@@ -251,6 +229,7 @@ def init_samples_container(
         constrained_sample_with_extras
     )
 
+
 def init_pt_state(
         kernel,
         rng_key,
@@ -263,7 +242,7 @@ def init_pt_state(
         initial_schedule,
         excluded_latent_vars
     ):
-    rng_key, init_key = random.split(rng_key)
+    rng_key, init_key = jax.random.split(rng_key)
 
     # init_replica states
     replica_states = init_replica_states(
@@ -308,18 +287,30 @@ def init_pt_state(
     return pt_state, thinning
 
 
+def validate_init_params(n_replicas, init_params):
+    if init_params is None:
+        return True
+
+    test_fn = lambda z: (
+        jnp.ndim(z) >= 1 and
+        z.shape[0] == n_replicas and
+        jnp.all(jnp.isfinite(z))
+    )
+    return jax.tree.all(jax.tree.map(test_fn, init_params))
+
+
 def PT(
         kernel: MCMCKernel,
         rng_key: ArrayLike,
         n_replicas: int = 10,
         n_rounds: int = 10,
         n_refresh: int = 3,
-        init_params: Optional[dict] = None,
+        init_params: dict | ArrayLike | None = None,
         model_args: tuple = (),
-        model_kwargs: Optional[dict] = None,
+        model_kwargs: dict | None = None,
         collect_samples: bool | int = True,
         initial_schedule: str | ArrayLike = "log",
-        excluded_latent_vars: Optional[Iterable] = ()
+        excluded_latent_vars: Iterable | None = ()
     ) -> PTSampler:
     """
     Initialize a :class:`PTSampler`.
@@ -331,7 +322,8 @@ def PT(
     :param n_refresh: Number of :func:`kernel.sample` calls to execute during
         each exploration phase.
     :param init_params: Optional initial parameters to initialize the replicas.
-        Must be given in unconstrained form.
+        Must be given in unconstrained pytree form, with all leaves having a
+        leading dimension equal to `n_replicas`.
     :param model_args: Optional model arguments.
     :param model_kwargs: Optional model keyword arguments
     :param collect_samples: Whether to collect samples. If `int` and non-zero,
@@ -347,6 +339,10 @@ def PT(
         in terms of memory usage.
     :return: An initialized :class:`PTSampler`.
     """
+    assert validate_init_params(n_replicas, init_params), (
+        "All leaves in `init_params` must have leading dimension equal to "
+        f"`n_replicas` ({n_replicas})"
+    )
     model_kwargs = {} if model_kwargs is None else model_kwargs
     swap_group_actions = init_swap_group_actions(n_replicas)
     pt_state, thinning = init_pt_state(
