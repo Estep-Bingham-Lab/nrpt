@@ -1,6 +1,6 @@
 import unittest
 from functools import partial
-from collections.abc import Mapping
+from collections.abc import Mapping, Iterable
 
 import jax
 from jax import random
@@ -58,6 +58,23 @@ def replica_chain_maps_agree(replica_to_chain_idx, chain_to_replica_idx):
 def chain_to_replica_map_sorts_inv_temps(inv_temps, chain_to_replica_idx):
     return utils.is_increasing(inv_temps[chain_to_replica_idx])
 
+
+def kinetic_energy_all(kernel, replica_states):
+    in_axes = automcmc.in_axes_builder(replica_states)
+    return jax.vmap(
+        kernel.kinetic_energy_fn,
+        in_axes=(in_axes,),
+        # out_axes=in_axes
+    )(replica_states)
+
+def refresh_all_precond_state(kernel, replica_states):
+    in_axes = automcmc.in_axes_builder(replica_states)
+    return jax.vmap(
+        partial(automcmc.AutoMCMC.refresh_aux_vars, kernel),
+        in_axes=(in_axes,),
+        out_axes=in_axes
+    )(replica_states)
+
 def update_all_log_densities(kernel, replica_states):
     in_axes = automcmc.in_axes_builder(replica_states)
     return jax.vmap(
@@ -69,8 +86,18 @@ def update_all_log_densities(kernel, replica_states):
 # note: fields with `None` values (like inv_temp here)
 # are dropped, so as long as both states have `None`s
 # at the same positions this returns `True`.
-def compare_mappings(s1: Mapping, s2: Mapping, **allclose_kwargs) -> bool:
+def compare_mappings(
+        s1: Mapping,
+        s2: Mapping,
+        except_fields: Iterable | None = None,
+        **allclose_kwargs
+    ) -> bool:
     p_allclose = partial(jnp.allclose, **allclose_kwargs)
+    if except_fields is not None:
+        except_fields = frozenset(except_fields)
+        s1 = {k: v for k, v in s1.items() if k not in except_fields}
+        s2 = {k: v for k, v in s2.items() if k not in except_fields}
+
     s_eq = jax.tree.map(p_allclose, s1, s2)
     if jax.tree.all(s_eq):
         return True
@@ -196,6 +223,7 @@ class TestSwaps(unittest.TestCase):
 
 
     def test_caches_remain_valid_after_scan(self):
+        """Test all caches except for `kinetic_energy`"""
         model, model_args, model_kwargs = toy_examples.toy_unid_example()
         kernel = autohmc.AutoMALA(model)
         pt_sampler = initialization.PT(
@@ -210,6 +238,7 @@ class TestSwaps(unittest.TestCase):
         pt_state = pt_sampler.pt_state
 
         for _ in range(sampling.total_scans(pt_sampler.n_rounds)):
+            print(f"scan idx: {pt_state.stats.scan_idx}")
             pt_state = sampling.pt_scan(
                 kernel,
                 pt_state,
@@ -222,10 +251,80 @@ class TestSwaps(unittest.TestCase):
                 pt_sampler.thinning
             )
             replica_states = pt_state.replica_states
+
+            # Note: `precond_state` is purposefully stale after a swap (it is
+            # overwritten at the next exploration step, so there's no point in
+            # moving it around. This is in contrast to BASE_precond_state!).
+            # This means we cannot test kinetic energy cache for correctness
+            # using this approach. See next test
             self.assertTrue(compare_mappings(
                 replica_states,
-                update_all_log_densities(kernel, replica_states)
+                update_all_log_densities(kernel, replica_states),
+                except_fields={"kinetic_energy"}
             ))
+
+
+    def test_kinetic_energy_remains_valid(self):
+        """Test `kinetic_energy` cache"""
+        model, model_args, model_kwargs = toy_examples.toy_unid_example()
+        kernel = autohmc.AutoMALA(model)
+        pt_sampler = initialization.PT(
+            kernel,
+            rng_key = random.key(1),
+            n_rounds = 2,
+            n_replicas = 3,
+            n_refresh = 1,
+            model_args=model_args,
+            model_kwargs=model_kwargs
+        )
+        pt_state = pt_sampler.pt_state
+
+        ## for the current rng seed, the first failure happens at step 3
+        for _ in range(3):
+            pt_state = sampling.pt_scan(
+                kernel,
+                pt_state,
+                pt_sampler.n_rounds,
+                pt_sampler.n_refresh,
+                model_args,
+                model_kwargs,
+                pt_sampler.swap_group_actions,
+                pt_sampler.excluded_latent_vars,
+                pt_sampler.thinning
+            )
+
+        replica_states = pt_state.replica_states
+
+        # check broken
+        print("This should pick up a difference in kinetic energy")
+        self.assertFalse(compare_mappings(
+            replica_states,
+            update_all_log_densities(kernel, replica_states),
+        ))
+
+        # check it is due to to precond_state not being fresh
+        self.assertFalse(jnp.allclose(
+            replica_states.base_precond_state.var,
+            replica_states.precond_state.var
+        ))
+
+        # fix by refreshing precond state
+        fixed_replica_states = refresh_all_precond_state(
+            kernel, replica_states
+        )
+        self.assertTrue(jnp.allclose(
+            fixed_replica_states.base_precond_state.var,
+            fixed_replica_states.precond_state.var
+        ))
+
+        # check that the pre-fix states had the correct cache all along
+        # (exclude rng_key and precond state since they changed)
+        self.assertTrue(compare_mappings(
+            replica_states,
+            update_all_log_densities(kernel, fixed_replica_states),
+            except_fields={'rng_key', 'precond_state'}
+        ))
+        print("Difference was not due to `kinetic_energy` cache error!")
 
 
 

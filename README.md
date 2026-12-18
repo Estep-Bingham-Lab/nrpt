@@ -98,13 +98,13 @@ step (c.f. [Dance et al., 2025](https://icml.cc/virtual/2025/poster/45532)).
 To minimize this effect, we reduce the variability of the duration of a
 sampling step by using a deterministic version of the AutoStep criterion.
 Specifically, the lower and upper bounds to the acceptance ratio are fixed
-constants. Here we use $(0.5,0.85)$. Moreover, we only allow a single step
+constants. Here we use $(0.5,0.95)$. Moreover, we only allow a single step
 size mutation attempt -- which can be shrinking or growing depending on the
 state of the sample -- further reducing the range of durations for the
 sampling step. To implement the above choices, we run
 ```python
 selector = selectors.DeterministicSymmetricSelector(
-    p_lo=0.5, p_hi=0.85, max_n_iter=1
+    p_lo=0.5, p_hi=0.95, max_n_iter=1
 )
 kernel = autohmc.AutoHMC(model, selector = selector)
 ```
@@ -134,8 +134,8 @@ replicas can be increased past this point until either device memory is
 exhausted or until significant speed deterioration is observed. Of course,
 since $\Lambda$ is a priori unknown, setting `n_replicas` requires some iteration.
 - The number of explorer refreshments within each exploration step is set to the
-minimal value of 1. This is enough to achieve a worse-case autocorrelation of
-the log-likelihood (across replicas) of less than 0.98 in the last round, which
+minimal value of 2. This is enough to achieve a worse-case autocorrelation of
+the log-likelihood (across replicas) of less than 0.95 in the last rounds, which
 is a good rule-of-thumb threshold to assert that the explorers are able to
 refresh the states across the whole path of distributions.
 
@@ -148,20 +148,20 @@ The above will produce an output similar to this
 ```
   R |        Δt |       ETA |    Λ |      logZ | ρ (mean/max/amax) | newβ₁ | α (min/mean) | AC (mean/max)
 ----------------------------------------------------------------------------------------------------------
-  1     0:00:05    23:31:34    4.5   -8.23e+07    0.32 / 1.00 /  7   6e-06    0.00 / 0.09     nan / nan
-  2     0:00:00     0:03:60    6.7   -1.98e+06    0.48 / 0.75 /  9   5e-06    0.00 / 0.24     0.99 / 1.00
-  3     0:00:00     0:03:44    5.0   -8.93e+04    0.35 / 0.75 / 13   4e-09    0.00 / 0.32     0.98 / 1.74
-  4     0:00:00     0:03:48    5.0   -8.19e+02    0.36 / 1.00 / 13   2e-12    0.00 / 0.34     nan / nan
-  5     0:00:00     0:03:44    3.8   -7.85e+02    0.27 / 0.55 /  8   8e-07    0.03 / 0.29     0.75 / 1.00
-  6     0:00:00     0:03:42    6.0   -7.51e+02    0.43 / 0.83 / 11   3e-08    0.00 / 0.17     0.94 / 1.08
-  7     0:00:01     0:03:41    7.2   -7.16e+02    0.51 / 1.00 / 10   5e-07    0.00 / 0.14     0.83 / 1.00
-  8     0:00:02     0:03:39    7.6   -6.39e+02    0.54 / 0.93 /  6   4e-06    0.00 / 0.14     0.86 / 1.00
-  9     0:00:03     0:03:36    8.0   -5.52e+02    0.57 / 0.97 / 13   3e-06    0.00 / 0.17     0.87 / 1.01
- 10     0:00:07     0:03:29    7.1   -4.89e+02    0.51 / 1.00 / 10   1e-06    0.00 / 0.30     0.91 / 1.00
- 11     0:00:14     0:03:14    5.9   -3.88e+02    0.42 / 0.81 /  3   1e-07    0.22 / 0.61     0.83 / 0.99
- 12     0:00:28     0:02:47    6.1   -3.70e+02    0.44 / 0.60 /  5   6e-07    0.06 / 0.61     0.83 / 0.99
- 13     0:00:56     0:01:51    6.1   -3.71e+02    0.44 / 0.50 /  5   3e-07    0.41 / 0.51     0.83 / 0.96
- 14     0:01:52     0:00:00    6.2   -3.71e+02    0.44 / 0.48 /  9   4e-07    0.35 / 0.60     0.83 / 0.97
+  1     0:00:05    24:39:17    5.4   -8.23e+07    0.39 / 1.00 /  7   1e-08    0.00 / 0.17     nan / nan
+  2     0:00:00     0:04:16    6.0   -1.51e+06    0.43 / 0.74 /  2   6e-10    0.00 / 0.30     0.90 / 1.00
+  3     0:00:00     0:04:48    4.1   -3.84e+04    0.29 / 0.62 / 13   9e-07    0.00 / 0.37     0.87 / 1.03
+  4     0:00:00     0:04:32    2.8   -8.15e+02    0.20 / 0.44 / 10   4e-13    0.18 / 0.44     0.57 / 1.23
+  5     0:00:00     0:03:08    5.4   -7.82e+02    0.39 / 0.77 / 13   3e-07    0.00 / 0.30     0.68 / 1.00
+  6     0:00:00     0:03:07    6.2   -7.72e+02    0.45 / 0.71 / 11   2e-07    0.00 / 0.19     0.81 / 1.01
+  7     0:00:01     0:03:07    8.5   -6.94e+02    0.61 / 0.98 /  9   3e-06    0.00 / 0.17     0.75 / 1.00
+  8     0:00:01     0:03:06    7.7   -5.99e+02    0.55 / 0.98 /  9   2e-06    0.00 / 0.13     0.90 / 1.00
+  9     0:00:03     0:03:02    7.2   -4.36e+02    0.51 / 1.00 /  9   1e-06    0.00 / 0.31     0.79 / 0.99
+ 10     0:00:06     0:02:56    5.8   -3.72e+02    0.42 / 0.79 /  3   4e-08    0.20 / 0.67     0.69 / 0.98
+ 11     0:00:12     0:02:45    6.1   -3.70e+02    0.44 / 0.65 /  5   7e-07    0.00 / 0.50     0.75 / 1.00
+ 12     0:00:24     0:02:21    6.1   -3.70e+02    0.44 / 0.51 /  6   3e-07    0.47 / 0.61     0.73 / 0.93
+ 13     0:00:47     0:01:34    6.1   -3.71e+02    0.44 / 0.47 /  6   4e-07    0.37 / 0.59     0.73 / 0.93
+ 14     0:01:34     0:00:00    6.1   -3.70e+02    0.44 / 0.46 / 13   4e-07    0.33 / 0.59     0.73 / 0.94
 ```
 From left to right, the figures shown here correspond to:
 
@@ -171,14 +171,13 @@ From left to right, the figures shown here correspond to:
 inaccurate in the earlier rounds. It begins to stabilize roughly after round 7,
 depending on the complexity of the target.
 - Estimate of the global barrier, which at the last round is
-$\Lambda \approx 6.2$.
+$\Lambda \approx 6.1$.
 - Estimate of the log-normalization constant, which in the last round gives
-$\log(\mathcal{Z})\approx -371$.
+$\log(\mathcal{Z})\approx -370$.
 - Average and worst-case swap rejection probabilities. When the average is
 close to the maximum -- as in the last 3 rounds -- the ideal *equi-rejection*
-condition has been approximately attained.
-- The `amax` field in the previous column indicates the chain index that
-shows the highest rejection probability. That is, when
+condition has been approximately attained. The `amax` field indicates the
+chain index that shows the highest rejection probability. That is, when
 `amax=i`, it means that the swap between chains `i` and `i+1` shows the highest
 rejection rate.
 - The updated value of the first non-zero inverse temperature. This helps with
@@ -200,13 +199,13 @@ print_summary(samples, group_by_chain=False)
 ```
 ```
                  mean       std    median      5.0%     95.0%     n_eff     r_hat
-      lbeta     -1.87      0.95     -2.14     -2.82     -0.66    134.91      1.00
-     ldelta     -1.40      0.94     -0.79     -2.60     -0.66    222.72      1.00
-       lkm0      1.08      0.02      1.08      1.05      1.12    256.35      1.00
-    log_lik   -349.58      1.79   -349.24   -352.15   -347.04    243.09      1.00
-  log_prior     -7.63      0.38     -7.51     -7.91     -7.37    430.43      1.00
-     lsigma      0.40      0.02      0.40      0.36      0.44    203.75      1.00
-        lt0      0.18      0.03      0.18      0.13      0.23    259.35      1.00
+      lbeta     -1.59      1.06     -0.80     -2.98     -0.66    121.75      1.00
+     ldelta     -1.78      1.03     -2.09     -2.91     -0.66    163.44      1.00
+       lkm0      1.08      0.02      1.08      1.05      1.12    370.99      1.01
+    log_lik   -349.64      1.78   -349.29   -352.11   -346.97    385.55      1.00
+  log_prior     -7.70      0.64     -7.53     -8.12     -7.37    498.42      1.01
+     lsigma      0.40      0.03      0.40      0.35      0.44    202.49      1.00
+        lt0      0.18      0.03      0.18      0.13      0.23    374.32      1.01
 ```
 The summary includes the model parameters as well as the log prior, log likelihood,
 and log joint---corresponding to log posterior plus the log density
