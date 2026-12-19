@@ -139,8 +139,7 @@ the log-likelihood (across replicas) of less than 0.95 in the last rounds, which
 is a good rule-of-thumb threshold to assert that the explorers are able to
 refresh the states across the whole path of distributions.
 
-We run NRPT typing (takes less than 4 minutes on an Nvidia RTX 2000 Ada
-generation laptop GPU)
+We run NRPT typing
 ```python
 pt_sampler = sampling.run(pt_sampler)
 ```
@@ -163,7 +162,8 @@ The above will produce an output similar to this
  13     0:00:47     0:01:34    6.1   -3.71e+02    0.44 / 0.47 /  6   4e-07    0.37 / 0.59     0.73 / 0.93
  14     0:01:34     0:00:00    6.1   -3.70e+02    0.44 / 0.46 / 13   4e-07    0.33 / 0.59     0.73 / 0.94
 ```
-From left to right, the figures shown here correspond to:
+The process takes about 3 minutes on an Nvidia RTX 2000 Ada generation
+laptop GPU. From left to right, the figures shown here correspond to:
 
 - The round index
 - The duration of the round
