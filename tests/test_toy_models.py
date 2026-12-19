@@ -6,11 +6,47 @@ import jax
 from jax import random
 from jax import numpy as jnp
 
-from automcmc import tempering, preconditioning, slicer
+import numpyro
+
+from automcmc import tempering, preconditioning, slicer, selectors, autohmc
 
 from nrpt import initialization, sampling, statistics, toy_examples
 
 class TestToyExamples(unittest.TestCase):
+
+    def test_mrna(self):
+        true_barrier = 6.1 # long run
+        true_logZ = -370.0 # long run
+        model, model_args, model_kwargs = toy_examples.mrna()
+        selector = selectors.DeterministicSymmetricSelector(
+            p_lo=0.5, p_hi=0.95, max_n_iter=1
+        )
+        kernel = autohmc.AutoHMC(model, selector = selector)
+        pt_sampler = initialization.PT(
+            kernel,
+            rng_key = random.key(1),
+            n_rounds = 14,
+            n_replicas = 15,
+            n_refresh = 2,
+            model_args=model_args,
+            model_kwargs=model_kwargs
+        )
+        pt_sampler = sampling.run(pt_sampler)
+        samples = pt_sampler.pt_state.samples
+        res = numpyro.diagnostics.summary(samples, group_by_chain=False)
+        min_ess = min(v['n_eff'] for v in res.values())
+        max_rhat = max(v['r_hat'] for v in res.values())
+        self.assertLess(max_rhat, 1.02)
+        self.assertGreater(min_ess, 50)
+        total_barrier = sampling.total_barrier(
+            pt_sampler.pt_state.stats.barrier_fit
+        )
+        self.assertAlmostEqual(
+            total_barrier, true_barrier, delta=0.05*true_barrier
+        )
+        logZ = pt_sampler.pt_state.stats.logZ_fit.y[-1]
+        self.assertAlmostEqual(logZ, true_logZ, delta=0.05*abs(true_logZ))
+
 
     def test_toy_unid(self):
         print() # fix pt table print

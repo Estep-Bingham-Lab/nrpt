@@ -67,7 +67,8 @@ def resolve_replica_maps(old_replica_to_chain_idx, new_chain_to_replica_idx):
 #   - x
 #   - logprior(x) (and its gradient if exists)
 #   - loglik(x) (and its gradient if exists)
-#   - any field common to all replicas
+#   - any field that will be iid-resampled (precond_state (not base!), selector params)
+#   - any field common to all replicas (get from in_axes_builder)
 #   - rng_keys (no point in doing so)
 #
 # use the identity
@@ -78,6 +79,8 @@ FIXED_REPLICA_STATE_FIELDS = {
     "log_lik",
     "log_prior_grad_flat",
     "log_lik_grad_flat",
+    "precond_state",
+    "selector_params",
     "rng_key"
 }
 def swap_replica_states(replica_states, replica_swap_partner):
