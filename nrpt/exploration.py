@@ -43,21 +43,31 @@ def sample_iid_kernel_state(
 
 
 # sequentially sample multiple times, discard intermediate states
-def loop_sample(kernel, n_refresh, model_args, model_kwargs, kernel_state):
+def loop_sample(
+        kernel,
+        n_refresh,
+        model_args,
+        model_kwargs,
+        replica_states,
+        do_adapt_after_step
+    ):
     """
-    Performs `n_refresh` Markov steps with the provided kernel, returning
-    only the last state of the chain.
+    Performs `n_refresh` Markov steps with the provided kernel on all the
+    replicas in vectorized mode. Returns only the last state of each chain.
 
-    :param kernel: An instance of `numpyro.infer.MCMC`.
+    :param kernel: A sampler.
     :param n_refresh: Number of Markov steps to take with the sampler.
     :param model_args: Model arguments.
     :param model_kwargs: Model keyword arguments.
-    :param kernel_state: Starting point of the sampler.
-    :return: The last state of the chain.
+    :param replica_states: Current replica states.
+    :return: Updated replica states.
     """
     return lax.scan(
-        lambda state, _: (kernel.sample(state,model_args,model_kwargs), None),
-        kernel_state,
+        lambda state, _: (
+            kernel.sample(state,model_args,model_kwargs,do_adapt_after_step),
+            None
+        ),
+        replica_states,
         length=n_refresh
     )[0]
 
@@ -72,13 +82,25 @@ def loop_sample(kernel, n_refresh, model_args, model_kwargs, kernel_state):
 # all replicas. Whereas with the current approach, we only dispatch the loop
 # to all replicas, but the iid sampling is guaranteed to be carried out only
 # once, which cuts down on (expensive) target evaluations
-def exploration_step(kernel, pt_state, n_refresh, model_args, model_kwargs):
+def exploration_step(
+        kernel,
+        pt_state,
+        n_refresh,
+        model_args,
+        model_kwargs,
+        do_adapt_after_step
+    ):
     """
     Exploration step.
     """
     # use the kernel vectorized sampling mode
     replica_states = loop_sample(
-        kernel, n_refresh, model_args, model_kwargs, pt_state.replica_states
+        kernel,
+        n_refresh,
+        model_args,
+        model_kwargs,
+        pt_state.replica_states,
+        do_adapt_after_step
     )
 
     # if there is a model available, draw an iid sample from reference and

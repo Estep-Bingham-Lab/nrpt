@@ -14,6 +14,11 @@ dependencies = [
     "automcmc"
 ]
 
+[dependency-groups]
+test = [
+    "scipy",
+]
+
 [project.urls]
 Repository = "https://github.com/Estep-Bingham-Lab/nrpt.git"
 

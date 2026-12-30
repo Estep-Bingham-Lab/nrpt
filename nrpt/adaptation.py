@@ -1,10 +1,5 @@
-from functools import partial
-
 import jax
 from jax import numpy as jnp
-from jax import lax
-
-from numpyro import util
 
 from automcmc import automcmc
 
@@ -84,7 +79,7 @@ def adapt_explorers(kernel, pt_state, old_inv_temp_schedule):
     # trigger `adapt` on all replicas
     in_axes = automcmc.in_axes_builder(pt_state.replica_states)
     replica_states = jax.vmap(
-        partial(kernel.maybe_adapt_after_round, force=True),
+        kernel.adapt_after_round,
         in_axes=(in_axes,),
         out_axes=in_axes
     )(pt_state.replica_states)

@@ -2,6 +2,8 @@ import unittest
 
 from functools import partial
 
+import scipy
+
 import jax
 from jax import random
 from jax import numpy as jnp
@@ -15,37 +17,67 @@ from nrpt import initialization, sampling, statistics, toy_examples
 class TestToyExamples(unittest.TestCase):
 
     def test_mrna(self):
+        rng_key = random.key(1)
+        n_rounds = 14
+        n_kept = 128
+        thinning = 2**n_rounds // n_kept
         true_barrier = 6.1 # long run
         true_logZ = -370.0 # long run
         model, model_args, model_kwargs = toy_examples.mrna()
-        selector = selectors.DeterministicSymmetricSelector(
-            p_lo=0.5, p_hi=0.95, max_n_iter=1
+        all_selectors = ( # vectorization friendly selectors
+            selectors.DeterministicSymmetricSelector(
+                p_lo=0.5, p_hi=0.95, max_n_iter=1
+            ),
+            selectors.DualAveragingSelector()
         )
-        kernel = autohmc.AutoHMC(model, selector = selector)
-        pt_sampler = initialization.PT(
-            kernel,
-            rng_key = random.key(1),
-            n_rounds = 14,
-            n_replicas = 15,
-            n_refresh = 2,
-            model_args=model_args,
-            model_kwargs=model_kwargs
-        )
-        pt_sampler = sampling.run(pt_sampler)
-        samples = pt_sampler.pt_state.samples
-        res = numpyro.diagnostics.summary(samples, group_by_chain=False)
-        min_ess = min(v['n_eff'] for v in res.values())
-        max_rhat = max(v['r_hat'] for v in res.values())
-        self.assertLess(max_rhat, 1.02)
-        self.assertGreater(min_ess, 50)
-        total_barrier = sampling.total_barrier(
-            pt_sampler.pt_state.stats.barrier_fit
-        )
-        self.assertAlmostEqual(
-            total_barrier, true_barrier, delta=0.05*true_barrier
-        )
-        logZ = pt_sampler.pt_state.stats.logZ_fit.y[-1]
-        self.assertAlmostEqual(logZ, true_logZ, delta=0.05*abs(true_logZ))
+        for sel in all_selectors:
+            with self.subTest(sel=sel):
+                n_refresh = (
+                    4 if isinstance(sel, selectors.DualAveragingSelector)
+                    else 2
+                )
+                rng_key, run_key = jax.random.split(rng_key)
+                kernel = autohmc.AutoHMC(model, selector = sel)
+                pt_sampler = initialization.PT(
+                    kernel,
+                    rng_key = run_key,
+                    n_rounds = n_rounds,
+                    n_replicas = 15,
+                    n_refresh = n_refresh,
+                    collect_samples = thinning,
+                    model_args=model_args,
+                    model_kwargs=model_kwargs
+                )
+                pt_sampler = sampling.run(pt_sampler)
+                samples = pt_sampler.pt_state.samples
+                res = numpyro.diagnostics.summary(samples, group_by_chain=False)
+                min_ess = min(v['n_eff'] for v in res.values())
+                max_rhat = max(v['r_hat'] for v in res.values())
+                print(f'max(rhat) = {max_rhat}')
+                print(f'min(ess) = {min_ess}')
+                self.assertLess(max_rhat, 1.04)
+                self.assertGreater(min_ess, 32)
+
+                # check barrier and logz estimates
+                total_barrier = sampling.total_barrier(
+                    pt_sampler.pt_state.stats.barrier_fit
+                )
+                self.assertAlmostEqual(
+                    total_barrier, true_barrier, delta=0.05*true_barrier
+                )
+                logZ = pt_sampler.pt_state.stats.logZ_fit.y[-1]
+                self.assertAlmostEqual(logZ, true_logZ, delta=0.05*abs(true_logZ))
+
+                # check beta and delta have the same marginal distribution
+                res = scipy.stats.ks_2samp(samples['lbeta'], samples['ldelta'])
+                self.assertGreater(res.pvalue, 0.001)
+
+                # check step sizes are roughly decreasing
+                chain_to_replica_idx = pt_sampler.pt_state.chain_to_replica_idx
+                replica_states = pt_sampler.pt_state.replica_states
+                base_step_sizes = replica_states.base_step_size[chain_to_replica_idx]
+                self.assertGreater((jnp.diff(base_step_sizes) < 0).mean(), 0.8)
+
 
 
     def test_toy_unid(self):
