@@ -60,6 +60,8 @@ def loop_sample(
     :param model_args: Model arguments.
     :param model_kwargs: Model keyword arguments.
     :param replica_states: Current replica states.
+    :param do_adapt_after_step: Should the explorer be allowed to adapt
+        its parameters after each step?
     :return: Updated replica states.
     """
     return lax.scan(

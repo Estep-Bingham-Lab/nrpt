@@ -116,7 +116,7 @@ pt_sampler = initialization.PT(
     rng_key = random.key(1),
     n_rounds = 14,
     n_replicas = 15,
-    n_refresh = 1,
+    n_refresh = 2,
     model_args=model_args,
     model_kwargs=model_kwargs
 )
@@ -133,9 +133,9 @@ needed for NRPT to correctly bootstrap itself via adaptation. The number of
 replicas can be increased past this point until either device memory is
 exhausted or until significant speed deterioration is observed. Of course,
 since $\Lambda$ is a priori unknown, setting `n_replicas` requires some iteration.
-- The number of explorer refreshments within each exploration step is set to the
-minimal value of 2. This is enough to achieve a worse-case autocorrelation of
-the log-likelihood (across replicas) of less than 0.95 in the last rounds, which
+- The number of explorer refreshments within each exploration step is set to 2.
+This is enough to achieve a worse-case autocorrelation of the log-likelihood
+(across replicas) of less than 0.95 in the last rounds, which
 is a good rule-of-thumb threshold to assert that the explorers are able to
 refresh the states across the whole path of distributions.
 
@@ -252,6 +252,67 @@ features make this problem extremely hard to tackle using traditional
 MCMC algorithms.
 
 
+For completeness, we note that `automcmc` offers an alternative
+vectorization-friendly step size selector, corresponding to the dual-averaging
+approach used in popular PPLs like Stan. Its main benefit is that it requires
+no additional density evaluations versus a non-adaptive implementation, making
+it attractive when target evaluation is expensive. On the
+other hand, it's main drawback relative to the AutoStep selectors is that dual
+averaging adaptation does not result in a proper MCMC sampler. Therefore,
+adaptation must be turned-off in the last round to obtain consistent samples.
+But since the step size is fixed in the last round, the sampler is less
+effective at exploring densities with multi-scale geometries (see the AutoStep
+paper for a discussion). For example, here we have to double `n_refresh` in
+order to obtain a comparable sample quality
+```python
+kernel = autohmc.AutoHMC(model, selector = selectors.DualAveragingSelector())
+pt_sampler = initialization.PT(
+    kernel,
+    rng_key = random.key(1),
+    n_rounds = 14,
+    n_replicas = 15,
+    n_refresh = 4,
+    model_args=model_args,
+    model_kwargs=model_kwargs
+)
+pt_sampler = sampling.run(pt_sampler)
+```
+```
+  R |        Δt |       ETA |    Λ |      logZ | ρ (mean/max/amax) | newβ₁ | α (min/mean) | AC (mean/max)
+----------------------------------------------------------------------------------------------------------
+  1     0:00:04    18:29:60    2.5   -6.68e+07    0.18 / 0.57 / 10   3e-07    0.12 / 0.52    -53125.49 / 4.31
+  2     0:00:00     0:02:24    4.4   -2.57e+05    0.32 / 1.00 / 13   2e-06    0.52 / 0.63     0.68 / 2.74
+  3     0:00:00     0:02:16    4.5   -6.91e+04    0.32 / 0.87 / 13   3e-12    0.53 / 0.63     0.27 / 1.00
+  4     0:00:00     0:02:12    5.8   -7.35e+02    0.42 / 0.94 /  7   4e-06    0.60 / 0.64     0.50 / 1.36
+  5     0:00:00     0:02:12    6.9   -5.41e+02    0.49 / 0.97 /  4   1e-08    0.63 / 0.65     0.66 / 1.01
+  6     0:00:00     0:01:40    6.4   -3.87e+02    0.46 / 0.96 /  5   1e-06    0.63 / 0.65     0.66 / 0.92
+  7     0:00:00     0:01:30    5.6   -3.67e+02    0.40 / 0.92 /  4   2e-08    0.63 / 0.65     0.60 / 0.84
+  8     0:00:01     0:01:29    5.9   -3.71e+02    0.42 / 0.78 /  6   9e-07    0.64 / 0.65     0.65 / 0.97
+  9     0:00:01     0:01:28    6.0   -3.71e+02    0.43 / 0.64 /  5   5e-07    0.64 / 0.65     0.68 / 0.90
+ 10     0:00:03     0:01:25    6.2   -3.71e+02    0.44 / 0.55 /  4   6e-07    0.64 / 0.65     0.67 / 0.93
+ 11     0:00:06     0:01:19    6.2   -3.70e+02    0.44 / 0.50 / 12   4e-07    0.65 / 0.65     0.68 / 0.93
+ 12     0:00:11     0:01:08    6.3   -3.71e+02    0.45 / 0.50 /  6   5e-07    0.65 / 0.65     0.68 / 0.93
+ 13     0:00:23     0:00:45    6.1   -3.71e+02    0.44 / 0.51 /  4   4e-07    0.65 / 0.65     0.68 / 0.93
+ 14     0:00:40     0:00:00    6.1   -3.70e+02    0.44 / 0.47 /  6   4e-07    0.46 / 0.66     0.68 / 0.91
+```
+In spite of the increase in `n_refresh`, the runtime is roughly halved thanks
+to dual-averaging requiring no additional target evaluations. Estimates of
+$\Lambda$ and $\log(\mathcal{Z})$ are identical to the previous case.
+```python
+print_summary(pt_sampler.pt_state.samples, group_by_chain=False)
+```
+```
+                 mean       std    median      5.0%     95.0%     n_eff     r_hat
+      lbeta     -1.53      0.99     -0.80     -2.78     -0.66    293.37      1.01
+     ldelta     -1.81      1.03     -2.10     -2.99     -0.66    248.94      1.00
+       lkm0      1.08      0.02      1.09      1.05      1.12    231.74      1.00
+    log_lik   -349.64      1.74   -349.34   -352.12   -347.08    517.29      1.01
+  log_prior     -7.66      0.40     -7.53     -7.97     -7.37    358.90      1.00
+     lsigma      0.40      0.03      0.39      0.35      0.44    404.56      1.00
+        lt0      0.18      0.03      0.18      0.13      0.23    289.51      1.00
+```
+Worst-case ESS improves with respect to the AutoStep selector, with no
+substantive difference in the estimated posterior moments and quantiles.
 
 
 ## References
