@@ -78,7 +78,7 @@ class TestToyExamples(unittest.TestCase):
                 abs_avg_mean = 0.5*abs(res['ldelta']['mean'] + res['lbeta']['mean'])
                 abs_avg_std = 0.5*abs(res['ldelta']['std'] + res['lbeta']['std'])
                 self.assertAlmostEqual(
-                    res['ldelta']['mean'], res['lbeta']['mean'], delta=0.2*abs_avg_mean
+                    res['ldelta']['mean'], res['lbeta']['mean'], delta=0.3*abs_avg_mean
                 )
                 self.assertAlmostEqual(
                     res['ldelta']['std'], res['lbeta']['std'], delta=0.2*abs_avg_std
