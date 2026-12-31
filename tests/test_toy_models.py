@@ -70,13 +70,13 @@ class TestToyExamples(unittest.TestCase):
 
                 # check beta and delta have the same marginal distribution by
                 # comparing moments (2 sample KS is too sensitive)
-                avg_mean = 0.5*(res['ldelta']['mean'] + res['lbeta']['mean'])
-                avg_std = 0.5*(res['ldelta']['std'] + res['lbeta']['std'])
+                abs_avg_mean = 0.5*abs(res['ldelta']['mean'] + res['lbeta']['mean'])
+                abs_avg_std = 0.5*abs(res['ldelta']['std'] + res['lbeta']['std'])
                 self.assertAlmostEqual(
-                    res['ldelta']['mean'], res['lbeta']['mean'], delta=0.2*avg_mean
+                    res['ldelta']['mean'], res['lbeta']['mean'], delta=0.2*abs_avg_mean
                 )
                 self.assertAlmostEqual(
-                    res['ldelta']['std'], res['lbeta']['std'], delta=0.2*avg_std
+                    res['ldelta']['std'], res['lbeta']['std'], delta=0.2*abs_avg_std
                 )
 
                 # check step sizes are roughly decreasing
