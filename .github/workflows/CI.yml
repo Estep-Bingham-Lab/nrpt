@@ -25,12 +25,11 @@ jobs:
         run: python -m pip install --upgrade pip
       - name: Install package + other dependencies
         run: |
-          pip install "automcmc @ git+https://github.com/UBC-Stat-ML/automcmc.git"
-          pip install .
-          pip install coverage
+          python -m pip install "automcmc @ git+https://github.com/UBC-Stat-ML/automcmc.git"
+          python -m pip install coverage . --group test
       - name: Run tests
         run: |
-          python -W error -m coverage run -m unittest -fv
+          PYTHONUNBUFFERED=1 python -W error -m coverage run -m unittest -fv
           python -m coverage xml
       - name: Upload coverage
         uses: codecov/codecov-action@v7

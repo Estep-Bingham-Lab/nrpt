@@ -229,7 +229,12 @@ def pt_scan(
 
     # exploration
     pt_state = exploration.exploration_step(
-        kernel, pt_state, n_refresh, model_args, model_kwargs
+        kernel,
+        pt_state,
+        n_refresh,
+        model_args,
+        model_kwargs,
+        pt_state.stats.round_idx < n_rounds
     )
 
     # communication
@@ -304,8 +309,8 @@ def run(pt_sampler):
 
     # capture the starting time of the first round
     # note: `run` itself is not jitted so we can just directly call the timer
-    pt_state._replace(
-        stats= pt_state.stats._replace(
+    pt_state = pt_state._replace(
+        stats = pt_state.stats._replace(
             last_round_start_time = time.perf_counter()
         )
     )
